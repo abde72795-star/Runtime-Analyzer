@@ -132,7 +132,7 @@ class MonitorService : Service() {
     private fun startLogcat(dir: File) {
         logThread=Thread {
             try {
-                shellLog=Shizuku.newProcess(arrayOf("logcat","-v","threadtime"),null,null)
+                shellLog=newShizukuProcess(arrayOf("logcat","-v","threadtime"),null,null)
                 val input=BufferedReader(InputStreamReader(shellLog!!.inputStream))
                 val out=BufferedWriter(FileWriter(File(dir,"logcat.txt"),true))
                 val signals=BufferedWriter(FileWriter(File(dir,"runtime_ai_events.txt"),true))
@@ -155,7 +155,7 @@ class MonitorService : Service() {
         perfettoThread=Thread {
             try {
                 val command=arrayOf("perfetto","-o","-","-t","${durationSeconds}s","sched","freq","idle","am","wm","gfx","view","binder_driver","hal")
-                perfettoProcess=Shizuku.newProcess(command,null,null)
+                perfettoProcess=newShizukuProcess(command,null,null)
                 val out=File(dir,"system_trace.pftrace").outputStream().buffered()
                 perfettoProcess!!.inputStream.use { input -> input.copyTo(out) }
                 out.flush(); out.close()
@@ -235,6 +235,14 @@ class MonitorService : Service() {
         }
     }
 
+    private fun newShizukuProcess(command:Array<String>):java.lang.Process {
+        val method=Shizuku::class.java.getDeclaredMethod(
+            "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java
+        )
+        method.isAccessible=true
+        return method.invoke(null,command,null,null) as java.lang.Process
+    }
+
     private fun runShellToFile(command:String,file:File) {
         try { file.writeText(runShell(command, maxChars=1_500_000)) }
         catch(t:Throwable) { file.writeText("COMMAND FAILED: $command\n${t.stackTraceToString()}") }
@@ -242,7 +250,7 @@ class MonitorService : Service() {
     private fun runShell(command:String,maxChars:Int):String {
         var p:java.lang.Process?=null
         return try {
-            p=Shizuku.newProcess(arrayOf("sh","-c",command),null,null)
+            p=newShizukuProcess(arrayOf("sh","-c",command),null,null)
             val reader=BufferedReader(InputStreamReader(p.inputStream))
             val out=StringBuilder()
             val started=System.currentTimeMillis()
@@ -288,6 +296,7 @@ class MonitorService : Service() {
     override fun onDestroy() {
         stopRequested=true
         try { shellLog?.destroy() } catch (_:Throwable) {}
+        try { perfettoProcess?.destroy() } catch (_:Throwable) {}
         try { bubble?.let { wm.removeView(it) } } catch (_:Throwable) {}
         bubble=null; params=null
         super.onDestroy()
