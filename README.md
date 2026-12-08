@@ -1,22 +1,27 @@
 # Runtime Analyzer
 
-Android diagnostic companion for observing an Ascent reading session on-device.
+A native Android companion for collecting system-visible diagnostics during an Ascent reading session. Independent from Ascent and the reader being observed.
 
-## Intended workflow
-1. Install and open Runtime Analyzer.
-2. Grant Display over other apps and Shizuku permission.
-3. Start Shizuku using its supported wireless debugging workflow.
-4. Show the floating control. It is positioned at the top-center edge to avoid reader controls.
-5. Open Ascent and tap ANALYZE. The initial capture window is 180 seconds.
-6. A notification is posted when capture finishes. Session files are stored under the app external-files sessions directory.
+## Capture workflow
+1. Start Shizuku using Android Wireless debugging.
+2. Open Runtime Analyzer; grant overlay permission and Shizuku authorization.
+3. Confirm the target package. Default: `com.rlmobile.ascent`; change it if the installed build has another application ID.
+4. Select 30–600 seconds (default 180).
+5. Show the floating button, positioned at top-center. Drag it if it overlaps a control.
+6. Open Ascent and tap **ANALYZE**. Long-press the bubble or use Stop to end early.
+7. Wait for the completion notification. Use **Export session ZIP** to share every captured file.
 
-## Current prototype scope
-- Floating overlay control and user-started foreground service.
-- Shizuku-backed logcat capture when Shizuku permission is granted.
-- Basic app-process heap sampling and session metadata.
-- Capture error reporting and completion notification.
+## Collected data
+- Full system logcat stream during the capture.
+- Perfetto trace attempt for scheduler, CPU frequency/idle, activity/window, graphics, view, binder and HAL categories.
+- Initial snapshots: process list, target PID, activity state, CPU snapshot/info, memory info, thermal service, GPU service, SurfaceFlinger, NNAPI service, package metadata, app memory and gfxinfo.
+- Periodic top, app memory, gfxinfo and thermal snapshots.
+- Timestamped CSV timeline, session metadata, capture errors and Perfetto status.
 
-## Important limitations
-This is an early prototype, not yet a complete GPU/NPU profiler. Android does not expose every vendor GPU/NPU counter to ordinary apps. Logcat and Shizuku shell access do not reveal private function calls inside Ascent. Perfetto tracing, process identification, CPU/memory sampling, NNAPI/ONNX event correlation, report export, and device-specific GPU instrumentation remain planned work. The current capture starts when the user taps the floating control; it does not yet verify that Ascent is the foreground package.
+## Platform limitations
+The tool uses Shizuku shell access; it does not inject into Ascent or inspect its private memory. Android and Samsung firmware may restrict dumpsys services, process files, GPU counters and NNAPI diagnostics. Perfetto may reject unsupported data sources or output mode; inspect `perfetto_status.txt`. Missing GPU/NPU counters mean **unknown**, not proof that a unit was idle.
 
-The prototype has not yet been built or device-tested. Do not treat its output as proof of a particular OCR or inpainting algorithm.
+ONNX execution-provider details, OCR model identity, and the exact inpainting algorithm are not guaranteed to appear in system traces. Those require matching logs, static app-library analysis, or instrumentation inside Ascent. The tool records evidence; it does not infer a hidden algorithm from processor usage alone.
+
+## Build
+GitHub Actions produces a debug APK artifact named `Runtime-Analyzer-debug` after a push to `main`.
