@@ -118,6 +118,7 @@ class MonitorService : Service() {
         )
         startForeground(NOTIFICATION_ID,notification("جارٍ تسجيل Ascent — ${durationSeconds} ثانية"))
         startLogcat(dir)
+        startPerfetto(dir)
         captureThread=Thread { captureLoop(dir) }.apply { name="RuntimeCapture"; start() }
         updateBubble("● REC")
     }
@@ -141,9 +142,29 @@ class MonitorService : Service() {
     }
     @Volatile private var outSizeCounter=0
 
+    private fun startPerfetto(dir:File) {
+        perfettoThread=Thread {
+            try {
+                val command=arrayOf("perfetto","-o","-","-t","${durationSeconds}s","sched","freq","idle","am","wm","gfx","view","binder_driver","hal")
+                perfettoProcess=Shizuku.newProcess(command,null,null)
+                val out=File(dir,"system_trace.pftrace").outputStream().buffered()
+                perfettoProcess!!.inputStream.use { input -> input.copyTo(out) }
+                out.flush(); out.close()
+                val exit=try { perfettoProcess?.waitFor() ?: -1 } catch (_:Throwable) { -1 }
+                File(dir,"perfetto_status.txt").writeText("Perfetto exit code: $exit\nTrace bytes: ${File(dir,"system_trace.pftrace").length()}\n")
+            } catch(t:Throwable) {
+                try { File(dir,"perfetto_status.txt").writeText("Perfetto unavailable or denied: ${t.stackTraceToString()}") } catch (_:Throwable) {}
+            }
+        }.apply { name="RuntimePerfetto"; start() }
+    }
+
+
     private fun captureLoop(dir: File) {
         val commands=linkedMapOf(
             "process_list.txt" to "ps -A",
+            "target_pid.txt" to "pidof $targetPackage",
+            "foreground_activity.txt" to "dumpsys activity activities",
+            "activity_top.txt" to "dumpsys activity top",
             "cpu_snapshot.txt" to "top -b -n 1",
             "cpu_info.txt" to "cat /proc/cpuinfo",
             "memory_info.txt" to "cat /proc/meminfo",
@@ -190,6 +211,9 @@ class MonitorService : Service() {
         } finally {
             stopRequested=true
             try { shellLog?.destroy() } catch (_:Throwable) {}
+        try { perfettoProcess?.destroy() } catch (_:Throwable) {}
+            try { perfettoProcess?.destroy() } catch (_:Throwable) {}
+            try { perfettoThread?.join(1500) } catch (_:Throwable) {}
             try { logThread?.join(1500) } catch (_:Throwable) {}
             val elapsed=(System.currentTimeMillis()-startedAt)/1000
             File(dir,"session_info.txt").appendText("\nFinished: ${Date()}\nActual duration: ${elapsed}s\n")
@@ -214,7 +238,7 @@ class MonitorService : Service() {
             val reader=BufferedReader(InputStreamReader(p.inputStream))
             val out=StringBuilder()
             val started=System.currentTimeMillis()
-            while (out.length<maxChars && System.currentTimeMillis()-started<12000) {
+            while (out.length<maxChars && System.currentTimeMillis()-started<4500) {
                 if (reader.ready()) {
                     val line=reader.readLine() ?: break
                     out.append(line).append('\n')
