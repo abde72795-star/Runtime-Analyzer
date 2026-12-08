@@ -74,7 +74,7 @@ class MainActivity : Activity() {
             status.text="أُرسل طلب إيقاف التسجيل"
         })
         root.addView(text("الجلسات المحفوظة",18f))
-        root.addView(button("تحديث قائمة الجلسات") { showSessions(root,button@{ label,action -> button(label,action) }) })
+        root.addView(button("تحديث قائمة الجلسات") { showSessions(root) })
         root.addView(button("نسخ أحدث تقرير نصي") { copyLatest() })
         root.addView(button("مشاركة أحدث تقرير") { shareLatest() })
         root.addView(text("ملاحظة: التقاط GPU/NPU التفصيلي يعتمد على ما يكشفه إصدار النظام وتعريفات Samsung. غياب بيانات عداد لا يعني أن الوحدة لم تعمل."))
@@ -125,7 +125,7 @@ class MainActivity : Activity() {
         val send=Intent(Intent.ACTION_SEND).apply { type="text/plain"; putExtra(Intent.EXTRA_SUBJECT,"Runtime Analyzer ${latest.name}"); putExtra(Intent.EXTRA_TEXT,report(latest)) }
         startActivity(Intent.createChooser(send,"مشاركة تقرير Runtime Analyzer"))
     }
-    private fun showSessions(root:LinearLayout,unused:Any?) {
+    private fun showSessions(root:LinearLayout) {
         root.findViewWithTag<LinearLayout>("session_list")?.let { root.removeView(it) }
         val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; tag="session_list" }
         sessions().take(12).forEach { dir ->
