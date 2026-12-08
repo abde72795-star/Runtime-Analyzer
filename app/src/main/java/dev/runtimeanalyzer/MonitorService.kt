@@ -35,6 +35,8 @@ class MonitorService : Service() {
     private var captureThread: Thread? = null
     private var logThread: Thread? = null
     private var shellLog: java.lang.Process? = null
+    private var perfettoProcess: java.lang.Process? = null
+    private var perfettoThread: Thread? = null
     private var sessionDir: File? = null
     private var durationSeconds = 180
     private var targetPackage = "com.rlmobile.ascent"
