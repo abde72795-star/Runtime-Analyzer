@@ -51,7 +51,11 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_SHOW -> showBubble()
+            ACTION_SHOW -> {
+                durationSeconds=intent.getIntExtra(EXTRA_DURATION,180).coerceIn(30,600)
+                targetPackage=intent.getStringExtra(EXTRA_PACKAGE)?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) } ?: targetPackage
+                showBubble()
+            }
             ACTION_START -> {
                 durationSeconds = (intent.getIntExtra(EXTRA_DURATION, 180)).coerceIn(30, 600)
                 targetPackage = intent.getStringExtra(EXTRA_PACKAGE)?.trim()?.takeIf { it.isNotEmpty() } ?: targetPackage
