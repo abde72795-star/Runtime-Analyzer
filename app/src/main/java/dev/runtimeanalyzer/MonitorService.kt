@@ -214,7 +214,6 @@ class MonitorService : Service() {
         } finally {
             stopRequested=true
             try { shellLog?.destroy() } catch (_:Throwable) {}
-        try { perfettoProcess?.destroy() } catch (_:Throwable) {}
             try { perfettoProcess?.destroy() } catch (_:Throwable) {}
             try { perfettoThread?.join(1500) } catch (_:Throwable) {}
             try { logThread?.join(1500) } catch (_:Throwable) {}
