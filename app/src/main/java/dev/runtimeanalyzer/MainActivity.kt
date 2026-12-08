@@ -10,6 +10,10 @@ import android.view.Gravity
 import android.widget.*
 import android.text.InputType
 import java.io.File
+import java.io.FileInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import androidx.core.content.FileProvider
 import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
@@ -76,7 +80,8 @@ class MainActivity : Activity() {
         root.addView(text("الجلسات المحفوظة",18f))
         root.addView(button("تحديث قائمة الجلسات") { showSessions(root) })
         root.addView(button("نسخ أحدث تقرير نصي") { copyLatest() })
-        root.addView(button("مشاركة أحدث تقرير") { shareLatest() })
+        root.addView(button("مشاركة أحدث تقرير نصياً") { shareLatest() })
+        root.addView(button("تصدير الجلسة كاملة ZIP ومشاركتها") { shareLatestArchive() })
         root.addView(text("ملاحظة: التقاط GPU/NPU التفصيلي يعتمد على ما يكشفه إصدار النظام وتعريفات Samsung. غياب بيانات عداد لا يعني أن الوحدة لم تعمل."))
         val scroll=ScrollView(this).apply { addView(root) }
         setContentView(scroll)
@@ -125,6 +130,32 @@ class MainActivity : Activity() {
         val send=Intent(Intent.ACTION_SEND).apply { type="text/plain"; putExtra(Intent.EXTRA_SUBJECT,"Runtime Analyzer ${latest.name}"); putExtra(Intent.EXTRA_TEXT,report(latest)) }
         startActivity(Intent.createChooser(send,"مشاركة تقرير Runtime Analyzer"))
     }
+
+    private fun shareLatestArchive() {
+        val latest=sessions().firstOrNull()
+        if(latest==null) { status.text="لا توجد جلسات محفوظة بعد"; return }
+        try {
+            val exports=File(getExternalFilesDir(null),"exports").apply { mkdirs() }
+            val zip=File(exports,"${latest.name}.zip")
+            ZipOutputStream(zip.outputStream().buffered()).use { zos ->
+                latest.walkTopDown().filter { it.isFile }.forEach { file ->
+                    val relative=file.relativeTo(latest).invariantSeparatorsPath
+                    zos.putNextEntry(ZipEntry("${latest.name}/$relative"))
+                    FileInputStream(file).use { input -> input.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            val uri=FileProvider.getUriForFile(this,"$packageName.files",zip)
+            val send=Intent(Intent.ACTION_SEND).apply {
+                type="application/zip"; putExtra(Intent.EXTRA_STREAM,uri)
+                putExtra(Intent.EXTRA_SUBJECT,"Runtime Analyzer ${latest.name}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send,"إرسال ملف جلسة Runtime Analyzer"))
+            status.text="تم تجهيز أرشيف الجلسة الكامل: ${zip.name}"
+        } catch(t:Throwable) { status.text="فشل تصدير ZIP: ${t.message}" }
+    }
+
     private fun showSessions(root:LinearLayout) {
         root.findViewWithTag<LinearLayout>("session_list")?.let { root.removeView(it) }
         val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; tag="session_list" }
