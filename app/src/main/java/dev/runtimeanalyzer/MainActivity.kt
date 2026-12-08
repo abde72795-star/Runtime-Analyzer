@@ -69,7 +69,11 @@ class MainActivity : Activity() {
         root.addView(button("إظهار الزر العائم أعلى الشاشة") {
             if(!Settings.canDrawOverlays(this)) status.text="امنح إذن الظهور فوق التطبيقات أولاً"
             else {
-                startForegroundService(Intent(this,MonitorService::class.java).setAction(MonitorService.ACTION_SHOW))
+                val pkg=packageInput.text.toString().trim().ifBlank { "com.rlmobile.ascent" }
+                if(!pkg.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) { status.text="اسم الحزمة غير صالح"; return@button }
+                val seconds=durationInput.text.toString().toIntOrNull()?.coerceIn(30,600) ?: 180
+                val show=Intent(this,MonitorService::class.java).apply { action=MonitorService.ACTION_SHOW; putExtra(MonitorService.EXTRA_PACKAGE,pkg); putExtra(MonitorService.EXTRA_DURATION,seconds) }
+                startForegroundService(show)
                 status.text="الزر ظاهر أعلى الشاشة. افتح Ascent واضغط ANALYZE لبدء التسجيل."
             }
         })
