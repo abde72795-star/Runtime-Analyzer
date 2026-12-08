@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         Shizuku.addRequestPermissionResultListener(permissionListener)
+        if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),411)
         val root=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; setPadding(22,24,22,24)
             setBackgroundColor(Color.rgb(15,20,32))
@@ -93,6 +94,7 @@ class MainActivity : Activity() {
         }
         val seconds=durationInput.text.toString().toIntOrNull()?.coerceIn(30,600) ?: 180
         val pkg=packageInput.text.toString().trim().ifBlank { "com.rlmobile.ascent" }
+        if(!pkg.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+"))) { status.text="اسم الحزمة غير صالح"; return }
         val i=Intent(this,MonitorService::class.java).apply {
             action=MonitorService.ACTION_START
             putExtra(MonitorService.EXTRA_DURATION,seconds)
