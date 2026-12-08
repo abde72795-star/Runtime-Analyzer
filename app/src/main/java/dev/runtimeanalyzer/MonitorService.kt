@@ -88,7 +88,7 @@ class MonitorService : Service() {
                             val dx=(event.rawX-downX).toInt(); val dy=(event.rawY-downY).toInt()
                             if (kotlin.math.abs(dx)>5 || kotlin.math.abs(dy)>5) moved=true
                             lp.gravity=Gravity.TOP or Gravity.START; lp.x=(startX+dx).coerceAtLeast(0); lp.y=(startY+dy).coerceAtLeast(0)
-                            try { wm.updateViewLayout(v,lp) } catch (_:Throwable) {}
+                            try { wm.updateViewLayout(view,lp) } catch (_:Throwable) {}
                             return moved
                         }
                         MotionEvent.ACTION_UP -> return moved
@@ -132,7 +132,7 @@ class MonitorService : Service() {
     private fun startLogcat(dir: File) {
         logThread=Thread {
             try {
-                shellLog=newShizukuProcess(arrayOf("logcat","-v","threadtime"),null,null)
+                shellLog=newShizukuProcess(arrayOf("logcat","-v","threadtime"))
                 val input=BufferedReader(InputStreamReader(shellLog!!.inputStream))
                 val out=BufferedWriter(FileWriter(File(dir,"logcat.txt"),true))
                 val signals=BufferedWriter(FileWriter(File(dir,"runtime_ai_events.txt"),true))
@@ -155,7 +155,7 @@ class MonitorService : Service() {
         perfettoThread=Thread {
             try {
                 val command=arrayOf("perfetto","-o","-","-t","${durationSeconds}s","sched","freq","idle","am","wm","gfx","view","binder_driver","hal")
-                perfettoProcess=newShizukuProcess(command,null,null)
+                perfettoProcess=newShizukuProcess(command)
                 val out=File(dir,"system_trace.pftrace").outputStream().buffered()
                 perfettoProcess!!.inputStream.use { input -> input.copyTo(out) }
                 out.flush(); out.close()
@@ -250,7 +250,7 @@ class MonitorService : Service() {
     private fun runShell(command:String,maxChars:Int):String {
         var p:java.lang.Process?=null
         return try {
-            p=newShizukuProcess(arrayOf("sh","-c",command),null,null)
+            p=newShizukuProcess(arrayOf("sh","-c",command))
             val reader=BufferedReader(InputStreamReader(p.inputStream))
             val out=StringBuilder()
             val started=System.currentTimeMillis()
