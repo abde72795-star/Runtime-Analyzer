@@ -64,7 +64,7 @@ class MonitorService : Service() {
             val meta=File(dir,"session_info.txt")
             meta.writeText("Runtime Analyzer session\nStarted: $stamp\nPackage target: $ASCENT_PACKAGE\nDuration: 180 seconds\n")
             val log=File(dir,"logcat.txt")
-            var proc: Process?=null
+            var proc: java.lang.Process?=null
             try {
                 if (Shizuku.pingBinder() && Shizuku.checkSelfPermission()==android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     proc=Shizuku.newProcess(arrayOf("logcat","-v","threadtime"),null,null)
