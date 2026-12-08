@@ -129,12 +129,15 @@ class MonitorService : Service() {
                 shellLog=Shizuku.newProcess(arrayOf("logcat","-v","threadtime"),null,null)
                 val input=BufferedReader(InputStreamReader(shellLog!!.inputStream))
                 val out=BufferedWriter(FileWriter(File(dir,"logcat.txt"),true))
+                val signals=BufferedWriter(FileWriter(File(dir,"runtime_ai_events.txt"),true))
+                val pattern=Regex("(?i)onnx|nnapi|neuralnetwork|paddle|ocr|vulkan|opengl|gles|gpu|npu|delegate|executionprovider|inpaint|opencv|bitmap|renderthread|surfaceflinger")
                 while (running.get() && !stopRequested) {
                     val line=input.readLine() ?: break
                     out.write(line); out.newLine()
-                    if (outSizeCounter++ % 40 == 0) out.flush()
+                    if(pattern.containsMatchIn(line)) { signals.write(line); signals.newLine() }
+                    if (outSizeCounter++ % 40 == 0) { out.flush(); signals.flush() }
                 }
-                out.flush(); out.close()
+                out.flush(); signals.flush(); out.close(); signals.close()
             } catch (t:Throwable) {
                 try { File(dir,"logcat_error.txt").writeText(t.stackTraceToString()) } catch (_:Throwable) {}
             }
