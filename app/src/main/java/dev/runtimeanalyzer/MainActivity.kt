@@ -78,6 +78,10 @@ class MainActivity : Activity() {
             }
         })
         root.addView(button("بدء جلسة من هنا") { startCapture() })
+        root.addView(button("حفظ السجل السابق (بعد الخروج من Ascent)") {
+            startForegroundService(Intent(this,MonitorService::class.java).setAction(MonitorService.ACTION_DUMP))
+            status.text="جارٍ حفظ السجل — انتظر الإشعار"
+        })
         root.addView(button("إيقاف التسجيل الحالي") {
             startService(Intent(this,MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
             status.text="أُرسل طلب إيقاف التسجيل"

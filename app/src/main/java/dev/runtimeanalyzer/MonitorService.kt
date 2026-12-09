@@ -20,6 +20,7 @@ class MonitorService : Service() {
         const val ACTION_SHOW = "dev.runtimeanalyzer.SHOW"
         const val ACTION_START = "dev.runtimeanalyzer.START"
         const val ACTION_STOP = "dev.runtimeanalyzer.STOP"
+        const val ACTION_DUMP = "dev.runtimeanalyzer.DUMP"
         const val EXTRA_DURATION = "duration_seconds"
         const val EXTRA_PACKAGE = "target_package"
         private const val CHANNEL = "runtime_capture"
@@ -61,6 +62,7 @@ class MonitorService : Service() {
                 targetPackage = intent.getStringExtra(EXTRA_PACKAGE)?.trim()?.takeIf { it.isNotEmpty() } ?: targetPackage
                 beginCapture()
             }
+            ACTION_DUMP -> dumpPastLog()
             ACTION_STOP -> stopCapture("أوقف المستخدم التسجيل")
         }
         return START_NOT_STICKY
@@ -127,6 +129,28 @@ class MonitorService : Service() {
         startPerfetto(dir)
         captureThread=Thread { captureLoop(dir) }.apply { name="RuntimeCapture"; start() }
         updateBubble("● REC")
+    }
+
+    // Reads what logd already holds. Needs Shizuku only now, not while the target app was open.
+    private fun dumpPastLog() {
+        if (!running.compareAndSet(false,true)) { notifyDone("انتظر انتهاء العملية الجارية"); return }
+        if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission()!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            running.set(false); notifyDone("Shizuku غير متصل أو غير مصرّح"); return
+        }
+        val stamp=SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(Date())
+        val dir=File(File(getExternalFilesDir(null),"sessions"),"Ascent_${stamp}_past").apply { mkdirs() }
+        Thread {
+            var p:java.lang.Process?=null
+            val result=try {
+                p=newShizukuProcess(arrayOf("sh","-c","exec logcat -d -b main,system,crash -v threadtime 2>&1"))
+                File(dir,"logcat.txt").outputStream().use { out -> p.inputStream.copyTo(out) }
+                writeSummary(dir)
+            } catch (t:Throwable) {
+                note(dir,"dump: ${t.stackTraceToString()}"); "فشل حفظ السجل: ${t.cause ?: t}"
+            } finally { try { p?.destroy() } catch (_:Throwable) {} }
+            running.set(false)
+            handler.post { notifyDone(result) }
+        }.start()
     }
 
     private fun startLogcat(dir: File) {
