@@ -74,7 +74,7 @@ class MonitorService : Service() {
             gravity = Gravity.CENTER; elevation = 12f
             setOnClickListener {
                 if (!running.get()) beginCapture()
-                else Toast.makeText(this@MonitorService, "التسجيل جارٍ", Toast.LENGTH_SHORT).show()
+                else addMarker()
             }
             setOnLongClickListener { stopCapture("أوقف من الزر العائم"); true }
             setOnTouchListener(object : View.OnTouchListener {
@@ -130,109 +130,131 @@ class MonitorService : Service() {
     }
 
     private fun startLogcat(dir: File) {
+        // Starts at the capture timestamp; bytes are copied and flushed as they arrive.
+        val since=SimpleDateFormat("MM-dd HH:mm:ss.SSS",Locale.US).format(Date(startedAt))
         logThread=Thread {
             try {
-                shellLog=newShizukuProcess(arrayOf("logcat","-v","threadtime"))
-                val input=BufferedReader(InputStreamReader(shellLog!!.inputStream))
-                val out=BufferedWriter(FileWriter(File(dir,"logcat.txt"),true))
-                val signals=BufferedWriter(FileWriter(File(dir,"runtime_ai_events.txt"),true))
-                val pattern=Regex("(?i)onnx|nnapi|neuralnetwork|paddle|ocr|vulkan|opengl|gles|gpu|npu|delegate|executionprovider|inpaint|opencv|bitmap|renderthread|surfaceflinger")
-                while (running.get() && !stopRequested) {
-                    val line=input.readLine() ?: break
-                    out.write(line); out.newLine()
-                    if(pattern.containsMatchIn(line)) { signals.write(line); signals.newLine() }
-                    if (outSizeCounter++ % 40 == 0) { out.flush(); signals.flush() }
+                val p=newShizukuProcess(arrayOf("sh","-c","exec logcat -b main,system,crash -v threadtime -T '$since' 2>&1"))
+                shellLog=p
+                File(dir,"logcat.txt").outputStream().use { out ->
+                    val buf=ByteArray(65536)
+                    val input=p.inputStream
+                    while (true) {
+                        val n=input.read(buf)
+                        if (n<0) break
+                        out.write(buf,0,n); out.flush()
+                    }
                 }
-                out.flush(); signals.flush(); out.close(); signals.close()
+                if (!stopRequested) note(dir,"logcat stream ended early")
             } catch (t:Throwable) {
-                try { File(dir,"logcat_error.txt").writeText(t.stackTraceToString()) } catch (_:Throwable) {}
+                if (!stopRequested) note(dir,"logcat: ${t.stackTraceToString()}")
             }
         }.apply { name="RuntimeLogcat"; start() }
     }
-    @Volatile private var outSizeCounter=0
 
     private fun startPerfetto(dir:File) {
         perfettoThread=Thread {
             try {
-                val command=arrayOf("perfetto","-o","-","-t","${durationSeconds}s","sched","freq","idle","am","wm","gfx","view","binder_driver","hal")
-                perfettoProcess=newShizukuProcess(command)
-                val out=File(dir,"system_trace.pftrace").outputStream().buffered()
-                perfettoProcess!!.inputStream.use { input -> input.copyTo(out) }
-                out.flush(); out.close()
-                val exit=try { perfettoProcess?.waitFor() ?: -1 } catch (_:Throwable) { -1 }
-                File(dir,"perfetto_status.txt").writeText("Perfetto exit code: $exit\nTrace bytes: ${File(dir,"system_trace.pftrace").length()}\n")
+                val p=newShizukuProcess(arrayOf("sh","-c","exec perfetto -o - -t ${durationSeconds}s sched freq idle am wm gfx view binder_driver hal"))
+                perfettoProcess=p
+                var err=""
+                val errThread=Thread { try { err=p.errorStream.bufferedReader().readText() } catch (_:Throwable) {} }.apply { start() }
+                val trace=File(dir,"system_trace.pftrace")
+                trace.outputStream().use { out -> p.inputStream.copyTo(out) }
+                errThread.join(1000)
+                val exit=try { p.waitFor() } catch (_:Throwable) { -1 }
+                File(dir,"perfetto_status.txt").writeText("exit=$exit bytes=${trace.length()}\nstderr:\n$err\n")
             } catch(t:Throwable) {
-                try { File(dir,"perfetto_status.txt").writeText("Perfetto unavailable or denied: ${t.stackTraceToString()}") } catch (_:Throwable) {}
+                try { File(dir,"perfetto_status.txt").writeText("Perfetto stopped or failed: $t\n") } catch (_:Throwable) {}
             }
         }.apply { name="RuntimePerfetto"; start() }
     }
 
-
     private fun captureLoop(dir: File) {
-        val commands=linkedMapOf(
-            "process_list.txt" to "ps -A",
-            "target_pid.txt" to "pidof $targetPackage",
-            "foreground_activity.txt" to "dumpsys activity activities",
-            "activity_top.txt" to "dumpsys activity top",
-            "cpu_snapshot.txt" to "top -b -n 1",
-            "cpu_info.txt" to "cat /proc/cpuinfo",
-            "memory_info.txt" to "cat /proc/meminfo",
-            "thermal_info.txt" to "dumpsys thermalservice",
-            "gpu_service.txt" to "dumpsys gpu",
-            "graphics_service.txt" to "dumpsys SurfaceFlinger",
-            "nnapi_services.txt" to "dumpsys android.hardware.neuralnetworks",
-            "activity_services.txt" to "dumpsys activity services",
-            "package_info.txt" to "dumpsys package $targetPackage",
-            "app_meminfo.txt" to "dumpsys meminfo $targetPackage",
-            "app_gfxinfo.txt" to "dumpsys gfxinfo $targetPackage"
-        )
         try {
-            File(dir,"device_timeline.csv").writeText("elapsed_seconds,wall_time,metric,value\n")
-            File(dir,"command_index.txt").writeText(commands.entries.joinToString("\n") { "${it.key} <= ${it.value}" })
-            commands.forEach { (name,cmd) ->
-                if (stopRequested) return@forEach
-                runShellToFile(cmd,File(dir,name))
-            }
+            runShellToFile("logcat -g",File(dir,"log_buffer.txt"))
+            runShellToFile("getprop ro.soc.model; getprop ro.hardware; getprop ro.board.platform",File(dir,"soc.txt"))
+            runShellToFile("dumpsys package $targetPackage",File(dir,"package_info.txt"))
+            runShellToFile("dumpsys gfxinfo $targetPackage reset",File(dir,"gfxinfo_reset.txt"))
             val end=startedAt+durationSeconds*1000L
             var tick=0
             while (!stopRequested && System.currentTimeMillis()<end) {
-                val elapsed=(System.currentTimeMillis()-startedAt)/1000
-                val now=Date().toString()
-                val samples=linkedMapOf(
-                    "top" to "top -b -n 1",
-                    "meminfo" to "dumpsys meminfo $targetPackage",
-                    "gfxinfo" to "dumpsys gfxinfo $targetPackage",
-                    "thermal" to "dumpsys thermalservice"
-                )
-                for ((key,cmd) in samples) {
-                    if (stopRequested) break
-                    val result=runShell(cmd, maxChars=18000)
-                    appendTimeline(dir,elapsed,now,key,result)
-                    if (tick==0 || key=="top") appendSnapshot(dir,elapsed,key,result)
-                }
+                val t=(System.currentTimeMillis()-startedAt)/1000
+                File(dir,"samples.txt").appendText("\n##### t=${t}s ${clock()}\n"+runShell(sampleScript(),200_000))
+                if (tick%10==0) File(dir,"meminfo.txt").appendText("\n##### t=${t}s\n"+runShell("dumpsys meminfo $targetPackage",60_000))
                 tick++
-                val left=end-System.currentTimeMillis()
-                if (left>0) Thread.sleep(minOf(5000L,left))
+                Thread.sleep(1500)
             }
-            runShellToFile("dumpsys gfxinfo $targetPackage reset",File(dir,"gfxinfo_reset_result.txt"))
+            runShellToFile("dumpsys gfxinfo $targetPackage",File(dir,"gfxinfo.txt"))
+            runShellToFile("dumpsys meminfo $targetPackage",File(dir,"meminfo_end.txt"))
         } catch (t:Throwable) {
-            File(dir,"capture_error.txt").appendText(t.stackTraceToString())
+            note(dir,t.stackTraceToString())
         } finally {
             stopRequested=true
             try { shellLog?.destroy() } catch (_:Throwable) {}
             try { perfettoProcess?.destroy() } catch (_:Throwable) {}
-            try { perfettoThread?.join(1500) } catch (_:Throwable) {}
-            try { logThread?.join(1500) } catch (_:Throwable) {}
+            try { perfettoThread?.join(3000) } catch (_:Throwable) {}
+            try { logThread?.join(3000) } catch (_:Throwable) {}
             val elapsed=(System.currentTimeMillis()-startedAt)/1000
             File(dir,"session_info.txt").appendText("\nFinished: ${Date()}\nActual duration: ${elapsed}s\n")
-            File(dir,"session_complete.txt").writeText("Capture finished. Review capture_scope.txt for platform limitations.\n")
+            val result=try { writeSummary(dir) } catch (t:Throwable) { note(dir,"summary: $t"); "تعذر إنشاء الملخص" }
             running.set(false)
             handler.post {
                 updateBubble("✓ DONE")
-                startForeground(NOTIFICATION_ID,notification("اكتمل التسجيل — التقرير محفوظ"))
-                notifyDone("اكتمل تسجيل Ascent. افتح Runtime Analyzer لنسخ التقرير أو مشاركته.")
+                startForeground(NOTIFICATION_ID,notification(result))
+                notifyDone(result)
             }
         }
+    }
+
+    // One shell call per tick. Errors (permission denied, missing node) are kept in the output.
+    private fun sampleScript():String = """
+        PIDS=${'$'}(ps -A -o PID,NAME | grep -F '$targetPackage' | awk '{print ${'$'}1}')
+        echo '== processes'; ps -A -o PID,PPID,RSS,NAME | grep -F '$targetPackage'
+        echo '== threads'; for p in ${'$'}PIDS; do top -H -b -n 1 -q -p ${'$'}p -o PID,TID,%CPU,CMD,NAME | head -15; done
+        echo '== gpu'; for f in /sys/kernel/gpu/gpu_busy /sys/kernel/gpu/gpu_clock /sys/kernel/gpu/gpu_model; do echo "${'$'}f: ${'$'}(cat ${'$'}f 2>&1)"; done
+        echo '== cpu_khz'; for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do echo "${'$'}f ${'$'}(cat ${'$'}f 2>&1)"; done
+        echo '== libs'; for p in ${'$'}PIDS; do echo "pid ${'$'}p"; grep -o '[^ /]*\.so${'$'}' /proc/${'$'}p/maps 2>&1 | sort -u | grep -i -E 'onnx|ncnn|tflite|llama|opencv|paddle|mlkit|vulkan|OpenCL|mali|eden|neural|ascent|denied'; done
+    """.trimIndent()
+
+    private fun clock()=SimpleDateFormat("HH:mm:ss.SSS",Locale.US).format(Date())
+    private fun note(dir:File,s:String) { try { File(dir,"errors.txt").appendText("${clock()} $s\n") } catch (_:Throwable) {} }
+
+    private fun addMarker() {
+        val dir=sessionDir ?: return
+        File(dir,"markers.txt").appendText("${clock()}\n")
+        Toast.makeText(this,"علامة ${clock()}",Toast.LENGTH_SHORT).show()
+    }
+
+    private fun writeSummary(dir:File):String {
+        val tags=Regex(" (Ascent\\w*|OcrTranslate|PageTranslator|TranslationManager|GoogleBatch)\\s*:")
+        val evidence=Regex("(?i)nativeloader: Load .*com\\.rlmobile|Loading mlkit|delegate|accelerator name|ExecutionProvider|Start proc \\d+:com\\.rlmobile")
+        val paddle=Regex("AscentOcrPaddle: (\\w+): \\d+ line\\(s\\) in (\\d+) ms")
+        val counts=sortedMapOf<String,Int>()
+        val found=LinkedHashMap<String,Int>()
+        val times=sortedMapOf<String,MutableList<Int>>()
+        var total=0
+        var first=""; var last=""
+        val log=File(dir,"logcat.txt")
+        if (log.exists()) log.forEachLine { line ->
+            total++
+            if (line.length>18 && line[0].isDigit()) { if (first.isEmpty()) first=line.take(18); last=line.take(18) }
+            tags.find(line)?.let { counts.merge(it.groupValues[1],1,Int::plus) }
+            paddle.find(line)?.let { times.getOrPut(it.groupValues[1]) { mutableListOf() }.add(it.groupValues[2].toInt()) }
+            if (evidence.containsMatchIn(line)) {
+                val key=line.substringAfter(": ").take(220)
+                if (found.size<150 || key in found) found.merge(key,1,Int::plus)
+            }
+        }
+        val out=StringBuilder("SUMMARY\nlogcat lines: $total\nfirst: $first\nlast: $last\n\n[Ascent tags]\n")
+        counts.forEach { (k,v) -> out.append("$k = $v\n") }
+        out.append("\n[Paddle OCR ms per call]\n")
+        times.forEach { (k,v) -> v.sort(); out.append("$k: calls=${v.size} min=${v.first()} median=${v[v.size/2]} max=${v.last()}\n") }
+        out.append("\n[engines / libraries / delegates]\n")
+        found.forEach { (k,v) -> out.append("${v}x $k\n") }
+        File(dir,"00_summary.txt").writeText(out.toString())
+        val hits=counts.values.sum()
+        return if (hits>0) "اكتمل: $hits سطر من Ascent" else "تحذير: لم يُلتقط أي سطر من وسوم Ascent"
     }
 
     private fun newShizukuProcess(command:Array<String>):java.lang.Process {
@@ -244,35 +266,18 @@ class MonitorService : Service() {
     }
 
     private fun runShellToFile(command:String,file:File) {
-        try { file.writeText(runShell(command, maxChars=1_500_000)) }
-        catch(t:Throwable) { file.writeText("COMMAND FAILED: $command\n${t.stackTraceToString()}") }
+        file.writeText(runShell(command, maxChars=1_500_000))
     }
+    // No isAlive/exitValue: Shizuku's remote process throws IllegalArgumentException there.
+    // The shell enforces the time limit and the pipe is read to EOF.
     private fun runShell(command:String,maxChars:Int):String {
         var p:java.lang.Process?=null
         return try {
-            p=newShizukuProcess(arrayOf("sh","-c",command))
-            val reader=BufferedReader(InputStreamReader(p.inputStream))
-            val out=StringBuilder()
-            val started=System.currentTimeMillis()
-            while (out.length<maxChars && System.currentTimeMillis()-started<4500) {
-                if (reader.ready()) {
-                    val line=reader.readLine() ?: break
-                    out.append(line).append('\n')
-                } else {
-                    if (!p.isAlive) break
-                    Thread.sleep(40)
-                }
-            }
-            if (out.isEmpty()) "No output (command may be unavailable or permission-restricted): $command\n" else out.toString()
-        } catch(t:Throwable) { "COMMAND FAILED: $command\n${t.javaClass.simpleName}: ${t.message}\n" }
+            p=newShizukuProcess(arrayOf("timeout","10","sh","-c","{ $command\n} 2>&1"))
+            val out=p.inputStream.bufferedReader().use { it.readText() }
+            if (out.isEmpty()) "No output: $command\n" else out.take(maxChars)
+        } catch(t:Throwable) { "COMMAND FAILED: $command\n${t.cause ?: t}\n" }
         finally { try { p?.destroy() } catch (_:Throwable) {} }
-    }
-    private fun appendTimeline(dir:File,elapsed:Long,wall:String,key:String,value:String) {
-        val compact=value.replace("\r","").replace("\n"," | ").replace(",",";").take(1200)
-        File(dir,"device_timeline.csv").appendText("$elapsed,$wall,$key,\"$compact\"\n")
-    }
-    private fun appendSnapshot(dir:File,elapsed:Long,key:String,value:String) {
-        File(dir,"periodic_${key}.txt").appendText("\n===== t= ${elapsed}s =====\n$value\n")
     }
     private fun stopCapture(reason:String) {
         if (!running.get()) { stopSelf(); return }

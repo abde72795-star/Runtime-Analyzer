@@ -116,7 +116,7 @@ class MainActivity : Activity() {
         file.listFiles()?.sortedBy { it.name }?.forEach { f ->
             if(f.isFile && f.extension in listOf("txt","csv","json")) {
                 out.append("\n========== ${f.name} ==========\n")
-                try { out.append(f.readText().take(180000)) } catch(t:Throwable) { out.append("READ ERROR: ${t.message}") }
+                try { out.append(if(f.name=="logcat.txt") "(في ملف ZIP)" else f.readText().takeLast(60000)) } catch(t:Throwable) { out.append("READ ERROR: ${t.message}") }
                 out.append('\n')
             }
         }
